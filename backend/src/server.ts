@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
+import websocket from '@fastify/websocket';
 import { PrismaClient } from '@prisma/client';
 import Redis from 'ioredis';
 import { z } from 'zod';
@@ -9,6 +10,33 @@ const prisma = new PrismaClient();
 const redis = new Redis(process.env.REDIS_URL || 'redis://localhost:6379');
 
 fastify.register(cors, { origin: true });
+fastify.register(websocket);
+
+// Aktif WebSocket bağlantılarını tutan küme
+const connectedClients = new Set<any>();
+
+// WebSocket Uç Noktası: Canlı PR Akışı
+fastify.register(async function (fastifyInstance) {
+  fastifyInstance.get('/ws/feed', { websocket: true }, (socket, req) => {
+    connectedClients.add(socket);
+    fastify.log.info('Yeni bir istemci WebSocket akışına bağlandı.');
+
+    socket.on('close', () => {
+      connectedClients.delete(socket);
+      fastify.log.info('İstemci bağlantısı kapandı.');
+    });
+  });
+});
+
+// Tüm bağlı kullanıcılara anlık mesaj fırlatan yardımcı fonksiyon
+function broadcastPR(eventData: object) {
+  const payload = JSON.stringify(eventData);
+  for (const client of connectedClients) {
+    if (client.readyState === 1) { // 1 = OPEN
+      client.send(payload);
+    }
+  }
+}
 
 // Sağlık Kontrolü
 fastify.get('/health', async () => {
@@ -54,7 +82,7 @@ fastify.post('/exercises', async (request, reply) => {
   return reply.status(201).send(exercise);
 });
 
-// PR Kaydetme + Brzycki 1RM Hesaplama + Redis Liderlik Tablosu
+// PR Kaydetme + 1RM Hesaplama + Redis + WebSocket Canlı Yayını
 const recordSchema = z.object({
   userId: z.string().uuid(),
   exerciseId: z.string().uuid(),
@@ -81,12 +109,27 @@ fastify.post('/records', async (request, reply) => {
       weight,
       reps,
       oneRepMax
+    },
+    include: {
+      user: true,
+      exercise: true
     }
   });
 
   const leaderboardKey = `leaderboard:${exerciseId}`;
   await redis.zadd(leaderboardKey, oneRepMax, userId);
 
+  // Canlı yayına bildirimi fırlat
+  // 125-132. satırlar arası:
+  broadcastPR({
+    type: 'NEW_PR',
+    username: record.user.username,
+    exercise: record.exercise.name,
+    weight,
+    reps,
+    oneRepMax,
+    createdAt: record.date
+  });
   return reply.status(201).send({ record, oneRepMax });
 });
 
