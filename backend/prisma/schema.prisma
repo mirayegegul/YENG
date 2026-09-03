@@ -11,9 +11,11 @@ model User {
   id        String     @id @default(uuid())
   username  String     @unique
   email     String     @unique
-  weight    Float?
-  createdAt DateTime   @default(now())
+  password  String
+  weight    Float?     @default(75.0)
+  gender    String?    @default("male")
   records   PRRecord[]
+  createdAt DateTime   @default(now())
 }
 
 model Exercise {

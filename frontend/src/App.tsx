@@ -1,234 +1,183 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Trophy, Flame, PlusCircle, Activity } from 'lucide-react';
+import { api } from './api/client';
+import type { Exercise } from './types';
+import { useAuth } from './context/useAuth';
+import { LiveFeed } from './components/LiveFeed';
+import { Leaderboard } from './components/Leaderboard';
+import { AddPRModal } from './components/AddPRModal';
+import { AuthModal } from './components/AuthModal';
+import { Dumbbell, Plus, LogIn, LogOut, Flame } from 'lucide-react';
 
-interface LeaderboardEntry {
-  rank: number;
-  username: string;
-  score: number;
-}
+export function App() {
+  const { user, logout } = useAuth();
+  const [exercises, setExercises] = useState<Exercise[]>([]);
+  const [selectedExerciseId, setSelectedExerciseId] = useState<string>('');
+  const [isPROpen, setIsPROpen] = useState<boolean>(false);
+  const [isAuthOpen, setIsAuthOpen] = useState<boolean>(false);
+  const [totalDots, setTotalDots] = useState<number | null>(null);
 
-interface Notification {
-  username: string;
-  exercise: string;
-  weight: number;
-  reps: number;
-  oneRepMax: number;
-}
-
-const USER_ID = '8fccd001-f0de-4c37-8bd5-9f3385dec959';
-const EXERCISE_ID = 'e4f458f6-d726-4461-b380-b0d1069179bf';
-
-export default function App() {
-  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [weight, setWeight] = useState('');
-  const [reps, setReps] = useState('');
-  const [statusMsg, setStatusMsg] = useState('');
-
-  const fetchLeaderboard = useCallback(async () => {
+  const fetchUserProfile = useCallback(async () => {
+    if (!user) return;
     try {
-      const res = await fetch(`http://localhost:3000/leaderboard/${EXERCISE_ID}`);
-      const data = await res.json();
-      if (data.leaderboard) {
-        setLeaderboard(data.leaderboard);
-      }
+      const res = await api.get('/users/me');
+      setTotalDots(res.data.totalDots);
     } catch (err) {
-      console.error('Liderlik tablosu çekilemedi:', err);
+      console.error('Profil çekilemedi:', err);
     }
-  }, []);
+  }, [user]);
 
+  // Egzersiz listesini yükle
   useEffect(() => {
     let isMounted = true;
 
-    const loadInitialData = async () => {
-      try {
-        const res = await fetch(`http://localhost:3000/leaderboard/${EXERCISE_ID}`);
-        const data = await res.json();
-        if (isMounted && data.leaderboard) {
-          setLeaderboard(data.leaderboard);
+    api
+      .get('/exercises')
+      .then((res) => {
+        if (isMounted) {
+          const list: Exercise[] = res.data.exercises || [];
+          setExercises(list);
+          if (list.length > 0) {
+            setSelectedExerciseId((current) => current || list[0].id);
+          }
         }
-      } catch (err) {
-        console.error('Veri çekilemedi:', err);
-      }
-    };
-
-    loadInitialData();
-
-    const ws = new WebSocket('ws://localhost:3000/ws/feed');
-
-    ws.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      if (data.type === 'NEW_PR') {
-        setNotifications((prev) => [data, ...prev.slice(0, 4)]);
-        fetchLeaderboard();
-      }
-    };
+      })
+      .catch((err) => {
+        console.error('Egzersizler yüklenemedi:', err);
+      });
 
     return () => {
       isMounted = false;
-      ws.close();
     };
-  }, [fetchLeaderboard]);
+  }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!weight || !reps) return;
+  // Kullanıcı değiştiğinde veya giriş yaptığında DOTS puanını güncelle
+  useEffect(() => {
+    let isMounted = true;
 
-    try {
-      const res = await fetch('http://localhost:3000/records', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId: USER_ID,
-          exerciseId: EXERCISE_ID,
-          weight: parseFloat(weight),
-          reps: parseInt(reps, 10),
-        }),
+    if (!user) {
+      return;
+    }
+
+    api
+      .get('/users/me')
+      .then((res) => {
+        if (isMounted) {
+          setTotalDots(res.data.totalDots);
+        }
+      })
+      .catch((err) => {
+        console.error('Profil çekilemedi:', err);
       });
 
-      if (res.ok) {
-        setStatusMsg('PR Başarıyla Gönderildi! 🔥');
-        setWeight('');
-        setReps('');
-        setTimeout(() => setStatusMsg(''), 3000);
-      }
-    } catch (err) {
-      console.error('PR kaydedilemedi:', err);
-    }
-  };
+    return () => {
+      isMounted = false;
+    };
+  }, [user]);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-12 font-sans">
-      <div className="max-w-4xl mx-auto space-y-8">
-        
-        {/* Başlık */}
-        <header className="flex items-center justify-between border-b border-slate-800 pb-6">
+    <div className="min-h-screen bg-gym-bg text-gray-100 flex flex-col">
+      {/* Header */}
+      <header className="border-b border-gym-border bg-gym-card/50 backdrop-blur-md sticky top-0 z-40">
+        <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="bg-gym-accent p-2 rounded-lg text-white shadow-md">
+              <Dumbbell className="w-5 h-5" />
+            </div>
+            <span className="font-extrabold text-lg tracking-tight bg-linear-to-r from-white to-gray-400 bg-clip-text text-transparent">
+              GYM PR CLASH
+            </span>
+          </div>
+
           <div className="flex items-center gap-3">
-            <Flame className="w-8 h-8 text-orange-500 animate-pulse" />
-            <h1 className="text-3xl font-black tracking-tight">GYM PR CLASH</h1>
-          </div>
-          <div className="flex items-center gap-2 text-xs bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-full text-emerald-400">
-            <Activity className="w-4 h-4" />
-            <span>Canlı WebSocket Bağlı</span>
-          </div>
-        </header>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          
-          {/* PR Giriş Formu */}
-          <section className="bg-slate-900/60 border border-slate-800 p-6 rounded-2xl">
-            <h2 className="text-xl font-bold mb-4 flex items-center gap-2">
-              <PlusCircle className="w-5 h-5 text-indigo-400" />
-              Yeni PR Gir (Bench Press)
-            </h2>
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
-                  Ağırlık (kg)
-                </label>
-                <input
-                  type="number"
-                  step="0.5"
-                  required
-                  placeholder="Örn: 100"
-                  value={weight}
-                  onChange={(e) => setWeight(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-indigo-500 transition"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
-                  Tekrar Sayısı
-                </label>
-                <input
-                  type="number"
-                  required
-                  placeholder="Örn: 5"
-                  value={reps}
-                  onChange={(e) => setReps(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-indigo-500 transition"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3 rounded-xl transition cursor-pointer"
-              >
-                PR Kaydet ve Yayınla
-              </button>
-
-              {statusMsg && (
-                <p className="text-center text-sm font-semibold text-emerald-400 animate-bounce mt-2">
-                  {statusMsg}
-                </p>
-              )}
-            </form>
-          </section>
-
-          {/* Liderlik Tablosu */}
-          <section className="bg-slate-900/60 border border-slate-800 p-6 rounded-2xl">
-            <h2 className="text-xl font-bold mb-4 flex items-center gap-2">
-              <Trophy className="w-5 h-5 text-amber-400" />
-              Bench Press Liderlik Tablosu
-            </h2>
-
-            <div className="space-y-3">
-              {leaderboard.length === 0 ? (
-                <p className="text-slate-500 text-sm">Henüz kayıt bulunmuyor.</p>
-              ) : (
-                leaderboard.map((item) => (
-                  <div
-                    key={item.rank}
-                    className="flex items-center justify-between p-3.5 bg-slate-950/80 border border-slate-800/80 rounded-xl"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="flex items-center justify-center w-7 h-7 rounded-lg bg-slate-800 text-xs font-bold text-slate-300">
-                        #{item.rank}
-                      </span>
-                      <span className="font-semibold text-slate-200">{item.username}</span>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-lg font-black text-amber-400">{item.score}</span>
-                      <span className="text-xs text-slate-500 ml-1">kg 1RM</span>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </section>
-
-        </div>
-
-        {/* Canlı Akış Bildirimleri */}
-        {notifications.length > 0 && (
-          <section className="bg-slate-900/40 border border-slate-800/60 p-6 rounded-2xl">
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400 mb-4 flex items-center gap-2">
-              <Activity className="w-4 h-4 text-orange-400" />
-              Canlı Aktivite Akışı
-            </h3>
-            <div className="space-y-2">
-              {notifications.map((notif, index) => (
-                <div
-                  key={index}
-                  className="p-3 bg-slate-950 border border-slate-800 rounded-xl text-sm flex items-center justify-between"
+            {user ? (
+              <>
+                <button
+                  onClick={() => setIsPROpen(true)}
+                  className="bg-gym-accent hover:bg-blue-600 text-white text-sm font-semibold px-3.5 py-2 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
                 >
-                  <div>
-                    <span className="font-bold text-indigo-400">{notif.username}</span>,{' '}
-                    <span className="text-slate-300">{notif.exercise}</span> egzersizinde{' '}
-                    <span className="text-white font-semibold">{notif.weight}kg x {notif.reps}</span> yaptı!
-                  </div>
-                  <div className="text-xs font-bold text-emerald-400">
-                    1RM: {notif.oneRepMax} kg
-                  </div>
+                  <Plus className="w-4 h-4" />
+                  <span>PR Ekle</span>
+                </button>
+                <div className="flex items-center gap-2 bg-gym-bg border border-gym-border px-3 py-1.5 rounded-lg text-sm">
+                  <span className="text-gray-300 font-medium">@{user.username}</span>
+                  {totalDots !== null && (
+                    <span className="bg-gym-gold/20 text-gym-gold font-bold text-xs px-2 py-0.5 rounded border border-gym-gold/30">
+                      {totalDots} DOTS
+                    </span>
+                  )}
                 </div>
-              ))}
-            </div>
-          </section>
-        )}
+                <button
+                  onClick={logout}
+                  className="text-gray-400 hover:text-gym-red p-2 transition-colors cursor-pointer"
+                  title="Çıkış Yap"
+                >
+                  <LogOut className="w-5 h-5" />
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={() => setIsAuthOpen(true)}
+                className="bg-gym-accent hover:bg-blue-600 text-white text-sm font-semibold px-4 py-2 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Giriş Yap / Kayıt Ol</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
 
-      </div>
+      {/* Main Content */}
+      <main className="max-w-5xl mx-auto px-4 py-6 w-full flex-1">
+        {/* Canlı Akış (WebSocket) */}
+        <LiveFeed />
+
+        {/* Ana Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {/* Sol Kolon: Liderlik Tablosu */}
+          <div className="md:col-span-2">
+            <Leaderboard
+              exercises={exercises}
+              selectedExerciseId={selectedExerciseId}
+              onSelectExercise={setSelectedExerciseId}
+            />
+          </div>
+
+          {/* Sağ Kolon: Bilgi Kartı */}
+          <div className="space-y-6">
+            <div className="bg-gym-card border border-gym-border rounded-xl p-5 shadow-sm">
+              <div className="flex items-center gap-2 text-white font-bold mb-3">
+                <Flame className="w-5 h-5 text-gym-gold" />
+                <span>Nasıl Hesaplanır?</span>
+              </div>
+              <p className="text-gray-400 text-xs leading-relaxed mb-3">
+                <strong className="text-gray-200">1RM (Epley):</strong> Girilen kilo ve tekrara göre tek seferde kaldırabileceğin tahmini maksimum güç formülüyle hesaplanır.
+              </p>
+              <p className="text-gray-400 text-xs leading-relaxed">
+                <strong className="text-gray-200">DOTS Skoru:</strong> Vücut ağırlığın ve cinsiyetin hesaba katılarak elde edilen göreceli güç puanıdır. Farklı kilolardaki sporcuların adil kıyaslanmasını sağlar.
+              </p>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      {/* Modallar */}
+      <AddPRModal
+        isOpen={isPROpen}
+        onClose={() => setIsPROpen(false)}
+        exercises={exercises}
+        onPRAdded={() => {
+          void fetchUserProfile();
+          setSelectedExerciseId((prev) => prev);
+        }}
+      />
+
+      <AuthModal
+        isOpen={isAuthOpen}
+        onClose={() => setIsAuthOpen(false)}
+      />
     </div>
   );
 }
+
+export default App;
